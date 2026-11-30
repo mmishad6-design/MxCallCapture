@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
@@ -13,7 +14,9 @@ import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import java.io.File
@@ -21,15 +24,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
- * Audio-only diagnostic PoC. Playback capture is limited by Android policy and
- * the source app's capture policy. It is not a call-audio bypass.
+ * Audio-only diagnostic prototype. Android and the source app decide which
+ * playback streams are capturable. This service does not bypass call-audio policy.
  */
 class AudioCaptureService : Service() {
     companion object {
         const val ACTION_START = "com.mishad.mxcallcapture.START"
         const val ACTION_STOP = "com.mishad.mxcallcapture.STOP"
+        const val ACTION_STATUS = "com.mishad.mxcallcapture.STATUS"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
+        const val EXTRA_STATUS = "status"
         private const val CHANNEL_ID = "mx_capture_status"
         private const val NOTIFICATION_ID = 4101
         private const val TAG = "MxAudioEngine"
@@ -37,7 +42,10 @@ class AudioCaptureService : Service() {
     }
 
     private val running = AtomicBoolean(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private var projection: MediaProjection? = null
+    private var projectionCallback: MediaProjection.Callback? = null
     private var micRecord: AudioRecord? = null
     private var playbackRecord: AudioRecord? = null
     private var micThread: Thread? = null
@@ -52,88 +60,162 @@ class AudioCaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> stopCapture()
+            ACTION_STOP -> stopCapture("Audio test stopped.")
             ACTION_START -> {
-                startForeground(NOTIFICATION_ID, buildNotification())
-                startCapture(intent)
+                try {
+                    startCaptureForeground()
+                    startCapture(intent)
+                } catch (error: Exception) {
+                    Log.e(TAG, "Unable to start capture", error)
+                    stopCapture("Could not start: ${error.message ?: error.javaClass.simpleName}")
+                }
             }
+            else -> stopSelf(startId)
         }
         return START_NOT_STICKY
     }
 
+    private fun startCaptureForeground() {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= 34) {
+            val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            startForeground(NOTIFICATION_ID, notification, types)
+        } else {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            )
+        }
+    }
+
     private fun startCapture(intent: Intent) {
         if (running.get()) return
+
         val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
         val data = if (Build.VERSION.SDK_INT >= 33) {
             intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
         } else {
             @Suppress("DEPRECATION")
             intent.getParcelableExtra(EXTRA_RESULT_DATA)
-        } ?: run {
-            stopSelf()
-            return
-        }
+        } ?: throw IllegalArgumentException("Missing screen-capture permission data")
 
+        // Android 14+ requires the foreground service to be active before this call.
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        projection = manager.getMediaProjection(resultCode, data)
-        val sessionDir = File(getExternalFilesDir(null), "MxCallCapture/sessions/${System.currentTimeMillis()}")
+        val mediaProjection = manager.getMediaProjection(resultCode, data)
+            ?: throw IllegalStateException("Android did not create a MediaProjection session")
+
+        projection = mediaProjection
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                Log.i(TAG, "MediaProjection stopped by the system or user")
+                stopCapture("Screen-capture session ended.", stopProjection = false)
+            }
+        }
+        projectionCallback = callback
+        mediaProjection.registerCallback(callback, mainHandler)
+
+        val baseDir = getExternalFilesDir(null) ?: filesDir
+        val sessionDir = File(
+            baseDir,
+            "MxCallCapture/sessions/${System.currentTimeMillis()}"
+        )
         if (!sessionDir.mkdirs() && !sessionDir.isDirectory) {
-            Log.e(TAG, "Could not create session directory")
-            stopSelf()
-            return
+            throw IllegalStateException("Could not create the session folder")
         }
 
         running.set(true)
-        startMicrophone(File(sessionDir, "microphone.wav"))
-        startPlaybackCapture(File(sessionDir, "playback_allowed_by_android.wav"))
-        Log.i(TAG, "Audio test started: ${sessionDir.absolutePath}")
+        val microphoneStarted = startMicrophone(File(sessionDir, "microphone.wav"))
+        val playbackStarted = startPlaybackCapture(
+            File(sessionDir, "playback_allowed_by_android.wav")
+        )
+
+        if (!microphoneStarted && !playbackStarted) {
+            throw IllegalStateException("Neither microphone nor playback capture could start")
+        }
+
+        Log.i(
+            TAG,
+            "Audio test started. microphone=$microphoneStarted, " +
+                "playback=$playbackStarted, folder=${sessionDir.absolutePath}"
+        )
+        publishStatus("Recording")
     }
 
-    private fun startMicrophone(output: File) {
+    private fun startMicrophone(output: File): Boolean {
         val minBuffer = AudioRecord.getMinBufferSize(
-            SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
         )
         if (minBuffer <= 0) {
             Log.e(TAG, "Invalid microphone buffer size: $minBuffer")
-            return
+            return false
         }
-        val record = AudioRecord(
-            MediaRecorder.AudioSource.MIC,
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            minBuffer * 2
-        )
-        if (record.state != AudioRecord.STATE_INITIALIZED) {
-            Log.e(TAG, "Microphone AudioRecord failed to initialize")
-            record.release()
-            return
-        }
-        micRecord = record
-        micWriter = PcmWavWriter(output, SAMPLE_RATE, 1)
-        record.startRecording()
-        micThread = thread(name = "MxMicCapture") {
-            val buffer = ByteArray(minBuffer)
-            while (running.get()) {
-                val count = record.read(buffer, 0, buffer.size)
-                if (count > 0) micWriter?.write(buffer, count)
+
+        var record: AudioRecord? = null
+        var writer: PcmWavWriter? = null
+        return try {
+            record = AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBuffer * 2
+            )
+            check(record.state == AudioRecord.STATE_INITIALIZED) {
+                "Microphone AudioRecord failed to initialize"
             }
+            writer = PcmWavWriter(output, SAMPLE_RATE, 1)
+            record.startRecording()
+            check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                "Microphone did not enter recording state"
+            }
+
+            val activeRecord = record
+            val activeWriter = writer
+            micRecord = activeRecord
+            micWriter = activeWriter
+            micThread = thread(name = "MxMicCapture") {
+                val buffer = ByteArray(minBuffer)
+                while (running.get()) {
+                    val count = activeRecord.read(
+                        buffer, 0, buffer.size, AudioRecord.READ_BLOCKING
+                    )
+                    if (count > 0) {
+                        activeWriter.write(buffer, count)
+                    } else if (count < 0) {
+                        Log.w(TAG, "Microphone read stopped with status $count")
+                        break
+                    }
+                }
+            }
+            true
+        } catch (error: Exception) {
+            Log.e(TAG, "Microphone capture could not start", error)
+            runCatching { record?.release() }
+            runCatching { writer?.close() }
+            false
         }
     }
 
-    private fun startPlaybackCapture(output: File) {
-        if (Build.VERSION.SDK_INT < 29) return
-        val mp = projection ?: return
+    private fun startPlaybackCapture(output: File): Boolean {
+        val mediaProjection = projection ?: return false
         val minBuffer = AudioRecord.getMinBufferSize(
-            SAMPLE_RATE, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_STEREO,
+            AudioFormat.ENCODING_PCM_16BIT
         )
         if (minBuffer <= 0) {
-            Log.e(TAG, "Invalid playback buffer size: $minBuffer")
-            return
+            Log.w(TAG, "Invalid playback buffer size: $minBuffer")
+            return false
         }
 
-        try {
-            val config = AudioPlaybackCaptureConfiguration.Builder(mp)
+        var record: AudioRecord? = null
+        var writer: PcmWavWriter? = null
+        return try {
+            val config = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
@@ -145,59 +227,98 @@ class AudioCaptureService : Service() {
                 .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
                 .build()
 
-            val record = AudioRecord.Builder()
+            record = AudioRecord.Builder()
                 .setAudioFormat(format)
                 .setBufferSizeInBytes(minBuffer * 2)
                 .setAudioPlaybackCaptureConfig(config)
                 .build()
 
-            if (record.state != AudioRecord.STATE_INITIALIZED) {
-                Log.w(TAG, "Playback capture not initialized on this device/session")
-                record.release()
-                return
+            check(record.state == AudioRecord.STATE_INITIALIZED) {
+                "Playback AudioRecord failed to initialize"
             }
-            playbackRecord = record
-            playbackWriter = PcmWavWriter(output, SAMPLE_RATE, 2)
+            writer = PcmWavWriter(output, SAMPLE_RATE, 2)
             record.startRecording()
+            check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                "Playback capture did not enter recording state"
+            }
+
+            val activeRecord = record
+            val activeWriter = writer
+            playbackRecord = activeRecord
+            playbackWriter = activeWriter
             playbackThread = thread(name = "MxPlaybackCapture") {
                 val buffer = ByteArray(minBuffer)
                 while (running.get()) {
-                    val count = record.read(buffer, 0, buffer.size)
-                    if (count > 0) playbackWriter?.write(buffer, count)
-                    else if (count < 0) Log.w(TAG, "Playback capture read status: $count")
+                    val count = activeRecord.read(
+                        buffer, 0, buffer.size, AudioRecord.READ_BLOCKING
+                    )
+                    if (count > 0) {
+                        activeWriter.write(buffer, count)
+                    } else if (count < 0) {
+                        Log.w(TAG, "Playback capture read stopped with status $count")
+                        break
+                    }
                 }
             }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Playback capture unavailable: ${t.javaClass.simpleName}: ${t.message}")
+            true
+        } catch (error: Exception) {
+            Log.w(TAG, "Playback capture unavailable: ${error.message}", error)
+            runCatching { record?.release() }
+            runCatching { writer?.close() }
+            false
         }
     }
 
-    private fun stopCapture() {
-        if (!running.getAndSet(false)) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
+    private fun stopCapture(
+        status: String? = null,
+        stopProjection: Boolean = true
+    ) {
+        running.set(false)
+
         runCatching { micRecord?.stop() }
         runCatching { playbackRecord?.stop() }
-        runCatching { micThread?.join(800) }
-        runCatching { playbackThread?.join(800) }
+        runCatching { micThread?.join(1_500) }
+        runCatching { playbackThread?.join(1_500) }
+
         runCatching { micRecord?.release() }
         runCatching { playbackRecord?.release() }
         runCatching { micWriter?.close() }
         runCatching { playbackWriter?.close() }
-        runCatching { projection?.stop() }
+
+        val activeProjection = projection
+        projectionCallback?.let { callback ->
+            runCatching { activeProjection?.unregisterCallback(callback) }
+        }
+        if (stopProjection) {
+            runCatching { activeProjection?.stop() }
+        }
+
         micRecord = null
         playbackRecord = null
+        micThread = null
+        playbackThread = null
         micWriter = null
         playbackWriter = null
+        projectionCallback = null
         projection = null
+
+        if (status != null) publishStatus(status)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
+    private fun publishStatus(status: String) {
+        sendBroadcast(
+            Intent(ACTION_STATUS)
+                .setPackage(packageName)
+                .putExtra(EXTRA_STATUS, status)
+        )
+    }
+
     override fun onDestroy() {
-        stopCapture()
+        if (projection != null || running.get()) {
+            stopCapture("Audio test ended.")
+        }
         super.onDestroy()
     }
 
@@ -206,9 +327,12 @@ class AudioCaptureService : Service() {
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             val channel = NotificationChannel(
-                CHANNEL_ID, "MxCallCapture recording", NotificationManager.IMPORTANCE_LOW
+                CHANNEL_ID,
+                "MxCallCapture recording",
+                NotificationManager.IMPORTANCE_LOW
             )
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java)
+                .createNotificationChannel(channel)
         }
     }
 
