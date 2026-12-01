@@ -24,8 +24,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
- * Audio-only diagnostic prototype. Android and the source app decide which
- * playback streams are capturable. This service does not bypass call-audio policy.
+ * Screen-video and audio-track prototype. Android and each source app decide
+ * which playback streams are capturable. This service does not bypass call-audio policy.
  */
 class AudioCaptureService : Service() {
     companion object {
@@ -155,10 +155,18 @@ class AudioCaptureService : Service() {
                 "playback=$playbackStarted, video=${videoEncoder != null}, " +
                 "folder=${sessionDir.absolutePath}"
         )
-        publishStatus(
-            if (videoEncoder != null) "Recording • screen video + separate audio tracks"
-            else "Recording • audio only (screen video unavailable)"
-        )
+        val audioSources = listOfNotNull(
+            if (microphoneStarted) "microphone" else null,
+            if (playbackStarted) "permitted playback" else null
+        ).joinToString(" + ")
+        val mode = when {
+            videoEncoder != null && audioSources.isNotEmpty() ->
+                "Recording • screen video + $audioSources"
+            videoEncoder != null -> "Recording • screen video only"
+            audioSources.isNotEmpty() -> "Recording • $audioSources only (video unavailable)"
+            else -> "Recording"
+        }
+        publishStatus(mode)
     }
 
     private fun startMicrophone(output: File): Boolean {
@@ -391,7 +399,7 @@ class AudioCaptureService : Service() {
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("MxCallCapture is recording")
-            .setContentText("Audio diagnostic is active")
+            .setContentText("Screen and audio capture is active")
             .setOngoing(true)
             .build()
 }
