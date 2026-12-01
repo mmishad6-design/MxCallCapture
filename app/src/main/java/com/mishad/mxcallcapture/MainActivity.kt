@@ -213,7 +213,7 @@ class MainActivity : ComponentActivity() {
     private val projectionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == RESULT_OK && result.data != null) {
-                captureStatus = "Starting audio test…"
+                captureStatus = "Starting capture…"
                 val serviceIntent = Intent(this, AudioCaptureService::class.java).apply {
                     action = AudioCaptureService.ACTION_START
                     putExtra(AudioCaptureService.EXTRA_RESULT_CODE, result.resultCode)
@@ -254,7 +254,7 @@ private fun MxCallCaptureScreen(
     val isRecording = status.startsWith("Recording")
     val isBusy = status == "Requesting permissions…" ||
         status == "Waiting for screen-capture approval…" ||
-        status == "Starting audio test…" ||
+        status == "Starting capture…" ||
         status == "Stopping capture…"
 
     MaterialTheme {
