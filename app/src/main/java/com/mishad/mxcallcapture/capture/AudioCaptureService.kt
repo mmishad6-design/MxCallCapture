@@ -52,6 +52,8 @@ class AudioCaptureService : Service() {
     private var playbackThread: Thread? = null
     private var micWriter: PcmWavWriter? = null
     private var playbackWriter: PcmWavWriter? = null
+    private var activeSessionDirectory: File? = null
+    private var isStopping = false
 
     override fun onCreate() {
         super.onCreate()
@@ -124,6 +126,7 @@ class AudioCaptureService : Service() {
         if (!sessionDir.mkdirs() && !sessionDir.isDirectory) {
             throw IllegalStateException("Could not create the session folder")
         }
+        activeSessionDirectory = sessionDir
 
         running.set(true)
         val microphoneStarted = startMicrophone(File(sessionDir, "microphone.wav"))
@@ -184,7 +187,12 @@ class AudioCaptureService : Service() {
                         buffer, 0, buffer.size, AudioRecord.READ_BLOCKING
                     )
                     if (count > 0) {
-                        activeWriter.write(buffer, count)
+                        try {
+                            activeWriter.write(buffer, count)
+                        } catch (error: Exception) {
+                            Log.w(TAG, "Microphone writer stopped", error)
+                            break
+                        }
                     } else if (count < 0) {
                         Log.w(TAG, "Microphone read stopped with status $count")
                         break
@@ -253,7 +261,12 @@ class AudioCaptureService : Service() {
                         buffer, 0, buffer.size, AudioRecord.READ_BLOCKING
                     )
                     if (count > 0) {
-                        activeWriter.write(buffer, count)
+                        try {
+                            activeWriter.write(buffer, count)
+                        } catch (error: Exception) {
+                            Log.w(TAG, "Playback writer stopped", error)
+                            break
+                        }
                     } else if (count < 0) {
                         Log.w(TAG, "Playback capture read stopped with status $count")
                         break
@@ -269,19 +282,27 @@ class AudioCaptureService : Service() {
         }
     }
 
+    @Synchronized
     private fun stopCapture(
         status: String? = null,
         stopProjection: Boolean = true
     ) {
+        if (isStopping) return
+        isStopping = true
         running.set(false)
 
+        // Stop first to unblock any blocking AudioRecord.read() calls.
         runCatching { micRecord?.stop() }
         runCatching { playbackRecord?.stop() }
-        runCatching { micThread?.join(1_500) }
-        runCatching { playbackThread?.join(1_500) }
+        runCatching { micThread?.join(3_000) }
+        runCatching { playbackThread?.join(3_000) }
 
+        if (micThread?.isAlive == true || playbackThread?.isAlive == true) {
+            Log.w(TAG, "A capture reader did not exit within the shutdown window")
+        }
         runCatching { micRecord?.release() }
         runCatching { playbackRecord?.release() }
+        // PcmWavWriter serializes writes and close, so the WAV header is finalized safely.
         runCatching { micWriter?.close() }
         runCatching { playbackWriter?.close() }
 
@@ -289,9 +310,7 @@ class AudioCaptureService : Service() {
         projectionCallback?.let { callback ->
             runCatching { activeProjection?.unregisterCallback(callback) }
         }
-        if (stopProjection) {
-            runCatching { activeProjection?.stop() }
-        }
+        if (stopProjection) runCatching { activeProjection?.stop() }
 
         micRecord = null
         playbackRecord = null
@@ -302,7 +321,15 @@ class AudioCaptureService : Service() {
         projectionCallback = null
         projection = null
 
-        if (status != null) publishStatus(status)
+        val session = activeSessionDirectory
+        val hasSavedTracks = session?.listFiles()
+            ?.any { it.isFile && it.extension.equals("wav", true) && it.length() >= 44 } == true
+        if (hasSavedTracks) {
+            publishStatus("Saved: ${session!!.absolutePath}")
+        } else if (status != null) {
+            publishStatus(status)
+        }
+        activeSessionDirectory = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
