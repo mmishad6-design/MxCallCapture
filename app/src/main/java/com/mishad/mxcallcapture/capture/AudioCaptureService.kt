@@ -58,7 +58,7 @@ class AudioCaptureService : Service() {
     private var sessionClockStartNanos = 0L
     private var microphoneOffsetUs = 0L
     private var playbackOffsetUs = 0L
-    private var isStopping = false
+    private val stopRequested = AtomicBoolean(false)
 
     override fun onCreate() {
         super.onCreate()
@@ -320,15 +320,22 @@ class AudioCaptureService : Service() {
         }
     }
 
-    @Synchronized
     private fun stopCapture(
         status: String? = null,
         stopProjection: Boolean = true
     ) {
-        if (isStopping) return
-        isStopping = true
+        if (!stopRequested.compareAndSet(false, true)) return
         running.set(false)
+        publishStatus("Finalizing recording…")
+        thread(name = "MxCaptureFinalizer") {
+            finalizeCapture(status, stopProjection)
+        }
+    }
 
+    private fun finalizeCapture(
+        status: String?,
+        stopProjection: Boolean
+    ) {
         // Stop first to unblock any blocking AudioRecord.read() calls.
         runCatching { micRecord?.stop() }
         runCatching { playbackRecord?.stop() }
