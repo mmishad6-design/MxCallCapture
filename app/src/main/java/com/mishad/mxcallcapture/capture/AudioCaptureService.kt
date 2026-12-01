@@ -202,7 +202,6 @@ class AudioCaptureService : Service() {
             }
             writer = PcmWavWriter(output, SAMPLE_RATE, 1)
             microphoneOffsetUs = elapsedOffsetFromVideoStartUs()
-            playbackOffsetUs = elapsedOffsetFromVideoStartUs()
             record.startRecording()
             check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 "Microphone did not enter recording state"
@@ -280,6 +279,7 @@ class AudioCaptureService : Service() {
                 "Playback AudioRecord failed to initialize"
             }
             writer = PcmWavWriter(output, SAMPLE_RATE, 2)
+            playbackOffsetUs = elapsedOffsetFromVideoStartUs()
             record.startRecording()
             check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 "Playback capture did not enter recording state"
@@ -390,7 +390,13 @@ class AudioCaptureService : Service() {
                     )
             } == true
         if (hasSavedTracks) {
-            publishStatus("Saved: ${session!!.absolutePath}")
+            val muxedFile = session?.let { File(it, "screen_video_with_audio.mp4") }
+            val savedMessage = if (muxedFile?.isFile == true && muxedFile.length() > 1_024) {
+                "Saved video with mixed audio: ${muxedFile.absolutePath}"
+            } else {
+                "Saved separate recording tracks: ${session!!.absolutePath}"
+            }
+            publishStatus(savedMessage)
         } else if (status != null) {
             publishStatus(status)
         }
