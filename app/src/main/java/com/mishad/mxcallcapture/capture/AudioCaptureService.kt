@@ -328,7 +328,14 @@ class AudioCaptureService : Service() {
         running.set(false)
         publishStatus("Finalizing recording…")
         thread(name = "MxCaptureFinalizer") {
-            finalizeCapture(status, stopProjection)
+            try {
+                finalizeCapture(status, stopProjection)
+            } catch (error: Exception) {
+                Log.e(TAG, "Unexpected recording finalization failure", error)
+                publishStatus("Finalization failed: ${error.message ?: "check saved source tracks"}")
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                stopSelf()
+            }
         }
     }
 
