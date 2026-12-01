@@ -6,7 +6,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.Intent
 import android.media.MediaPlayer
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -252,7 +251,7 @@ private fun MxCallCaptureScreen(
     onStopPlayback: () -> Unit,
     onExport: (RecordingTrack) -> Unit
 ) {
-    val isRecording = status == "Recording"
+    val isRecording = status.startsWith("Recording")
     val isBusy = status == "Requesting permissions…" ||
         status == "Waiting for screen-capture approval…" ||
         status == "Starting audio test…" ||
