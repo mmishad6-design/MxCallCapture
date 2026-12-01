@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import java.io.File
@@ -54,6 +55,9 @@ class AudioCaptureService : Service() {
     private var playbackWriter: PcmWavWriter? = null
     private var activeSessionDirectory: File? = null
     private var videoEncoder: ScreenVideoEncoder? = null
+    private var sessionClockStartNanos = 0L
+    private var microphoneOffsetUs = 0L
+    private var playbackOffsetUs = 0L
     private var isStopping = false
 
     override fun onCreate() {
@@ -128,6 +132,9 @@ class AudioCaptureService : Service() {
             throw IllegalStateException("Could not create the session folder")
         }
         activeSessionDirectory = sessionDir
+        sessionClockStartNanos = SystemClock.elapsedRealtimeNanos()
+        microphoneOffsetUs = 0L
+        playbackOffsetUs = 0L
 
         videoEncoder = runCatching {
             ScreenVideoEncoder(
@@ -194,6 +201,8 @@ class AudioCaptureService : Service() {
                 "Microphone AudioRecord failed to initialize"
             }
             writer = PcmWavWriter(output, SAMPLE_RATE, 1)
+            microphoneOffsetUs = elapsedOffsetFromVideoStartUs()
+            playbackOffsetUs = elapsedOffsetFromVideoStartUs()
             record.startRecording()
             check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 "Microphone did not enter recording state"
@@ -335,9 +344,27 @@ class AudioCaptureService : Service() {
         runCatching { micWriter?.close() }
         runCatching { playbackWriter?.close() }
 
+        val videoFile = activeSessionDirectory?.let { File(it, "screen_video.mp4") }
         runCatching { videoEncoder?.stop() }
             .onFailure { Log.e(TAG, "Could not finalize screen video", it) }
         videoEncoder = null
+
+        val sessionForMux = activeSessionDirectory
+        if (videoFile != null && videoFile.isFile && videoFile.length() > 1_024) {
+            runCatching {
+                WavToAacMuxer().muxSession(
+                    videoFile = videoFile,
+                    microphoneWav = sessionForMux?.let { File(it, "microphone.wav") },
+                    playbackWav = sessionForMux?.let { File(it, "playback_allowed_by_android.wav") },
+                    microphoneOffsetUs = microphoneOffsetUs,
+                    playbackOffsetUs = playbackOffsetUs,
+                    outputFile = File(sessionForMux!!, "screen_video_with_audio.mp4")
+                )
+            }.onFailure {
+                Log.e(TAG, "Could not create synchronized MP4; original tracks are preserved", it)
+                publishStatus("Video/audio merge failed; separate tracks were saved.")
+            }
+        }
 
         val activeProjection = projection
         projectionCallback?.let { callback ->
@@ -370,6 +397,11 @@ class AudioCaptureService : Service() {
         activeSessionDirectory = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    private fun elapsedOffsetFromVideoStartUs(): Long {
+        val videoStart = videoEncoder?.startedAtElapsedRealtimeNanos ?: sessionClockStartNanos
+        return ((SystemClock.elapsedRealtimeNanos() - videoStart).coerceAtLeast(0L)) / 1_000L
     }
 
     private fun publishStatus(status: String) {
