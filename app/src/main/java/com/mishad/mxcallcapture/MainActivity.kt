@@ -255,7 +255,8 @@ private fun MxCallCaptureScreen(
     val isBusy = status == "Requesting permissions…" ||
         status == "Waiting for screen-capture approval…" ||
         status == "Starting capture…" ||
-        status == "Stopping capture…"
+        status == "Stopping capture…" ||
+        status == "Finalizing recording…"
 
     MaterialTheme {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
