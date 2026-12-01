@@ -78,7 +78,7 @@ class WavToAacMuxer {
             val bitsPerSample = readU16(raf)
             raf.seek(40)
             val dataBytes = readU32(raf)
-            require(readAsciiAt(raf, 12, 4) == "WAVE") { "Invalid WAV container" }
+            require(readAsciiAt(raf, 8, 4) == "WAVE") { "Invalid WAV container" }
             require(bitsPerSample == 16) { "Only PCM16 WAV is supported" }
             require(channels == 1 || channels == 2) { "Unsupported WAV channel count" }
             val bytesPerFrame = channels * 2L
