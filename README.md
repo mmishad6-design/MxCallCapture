@@ -6,12 +6,15 @@ Developer: **MD MISHAD**
 Application ID: `com.mishad.mxcallcapture`  
 Primary language: Kotlin
 
-## Current milestone: Audio Engine PoC + local recording library
+## Current milestone: Screen video + separate audio tracks
 
-The prototype records separate WAV tracks when Android permits:
+When Android grants MediaProjection access, the prototype attempts to save:
 
+- `screen_video.mp4` — H.264 screen video encoded with MediaCodec and muxed into an MP4 container.
 - `microphone.wav` — microphone input.
 - `playback_allowed_by_android.wav` — eligible playback usages that the source app allows to be captured.
+
+**Important:** The MP4 currently contains video only. Audio remains in separate WAV files. AAC encoding, combining the audio tracks, and accurate audio/video timestamp synchronization are still pending. This is not yet a finished call recorder.
 
 It does **not** guarantee remote-call audio. Android playback capture is limited to eligible playback usages and is subject to the source app's capture policy and manifest settings. Communication audio is not an eligible usage for this API. This project does not bypass Android or app-level restrictions.
 
@@ -23,11 +26,12 @@ The app first saves each session in its app-specific external files directory:
 
 If external app storage is unavailable, Android's internal app files directory is used instead.
 
-The app now includes a **Saved recordings** library. It scans completed session folders, lists each WAV track, and lets the user play a track inside the app. Tap the export icon on a track to copy it to the shared device music library:
+The app includes a **Saved recordings** library. It scans completed session folders, lists WAV and MP4 tracks, plays WAV audio inside the app, and opens MP4 video in an installed video player. Use the export icon to copy files into shared device storage:
 
-`Music/MxCallCapture/`
+- Audio: `Music/MxCallCapture/`
+- Video: `Movies/MxCallCapture/`
 
-Exported files can then be found through the phone's Files app or a music/audio player. Android 11+ restricts direct browsing of many `Android/data` folders, so exporting is the recommended way to access recordings outside the app.
+Exported files can then be found through the phone's Files app, Gallery, or a media player. Android 11+ restricts direct browsing of many `Android/data` folders, so exporting is the recommended way to access recordings outside the app.
 
 Recordings remain local. This prototype does not upload them.
 
@@ -39,8 +43,8 @@ Open the project in Android Studio with JDK 17 and Android SDK 36, allow Gradle 
 2. Grant microphone permission.
 3. Accept Android's screen-capture prompt.
 4. Speak into the microphone and play ordinary media audio.
-5. Tap **Stop**. The WAV headers are finalized when the session closes.
-6. Open **Saved recordings** and tap play to listen, or export a track to `Music/MxCallCapture`.
+5. Tap **Stop**. The video encoder is finalized and WAV headers are patched.
+6. Open **Saved recordings**. Play WAV tracks in-app, open MP4 video, or export tracks to shared storage.
 
 Test ordinary media playback first. Then, with the other participant informed and consenting, test supported call scenarios on speakerphone. A silent playback track does not prove that the call can be recorded; many calling apps use restricted communication audio.
 
@@ -50,15 +54,14 @@ Test ordinary media playback first. Then, with the other participant informed an
 - [x] Separate microphone and permitted-playback WAV tracks
 - [x] Foreground-service type handling for Android 14+
 - [x] MediaProjection stop callback and cleanup
-- [x] UI status feedback for permission, recording and stop states
 - [x] In-app saved-recording library
-- [x] WAV playback inside the app
-- [x] Export WAV tracks to shared `Music/MxCallCapture`
+- [x] WAV playback and WAV/MP4 export
+- [x] H.264 screen-video encoder using MediaProjection + MediaCodec + MediaMuxer
+- [x] Secure FileProvider for opening saved MP4 files
 - [x] Safer capture-reader shutdown and WAV finalization
-- [ ] Compile and physical-device validation of the new recording library
-- [ ] Video capture with MediaProjection + MediaCodec + MediaMuxer
-- [ ] Audio routing diagnostics and capture-source reporting
+- [ ] Compile and physical-device validation of video and recording library
 - [ ] AAC audio encoding and synchronized MP4 muxing
+- [ ] Audio routing diagnostics and capture-source reporting
 - [ ] WhatsApp/Messenger and Motorola Edge 60 Pro testing
 
 ## Privacy
