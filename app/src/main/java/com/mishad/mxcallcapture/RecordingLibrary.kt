@@ -22,6 +22,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class RecordingTrack(
     val sessionName: String,
@@ -80,7 +83,7 @@ fun RecordingLibrary(
                         ) {
                             Text(track.title, style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "${track.sessionName} • ${formatBytes(track.file.length())}",
+                                "${formatSessionDate(track.sessionName, track.modifiedAt)} • ${formatBytes(track.file.length())}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -114,4 +117,9 @@ private fun formatBytes(bytes: Long): String {
     val kb = bytes / 1024.0
     if (kb < 1024) return String.format("%.1f KB", kb)
     return String.format("%.1f MB", kb / 1024.0)
+}
+
+private fun formatSessionDate(sessionName: String, fallback: Long): String {
+    val timestamp = sessionName.toLongOrNull() ?: fallback
+    return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(timestamp))
 }
