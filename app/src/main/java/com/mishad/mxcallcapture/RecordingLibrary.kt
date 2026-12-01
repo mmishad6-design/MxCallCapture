@@ -30,8 +30,9 @@ data class RecordingTrack(
 ) {
     val title: String
         get() = when (file.name) {
-            "microphone.wav" -> "Microphone audio"
-            "playback_allowed_by_android.wav" -> "Permitted playback audio"
+            "microphone.wav" -> "Microphone audio (WAV)"
+            "playback_allowed_by_android.wav" -> "Permitted playback audio (WAV)"
+            "screen_video.mp4" -> "Screen video (MP4)"
             else -> file.name
         }
 }
