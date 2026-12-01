@@ -61,6 +61,7 @@ class WavToAacMuxer {
                 temporaryFinal.copyTo(outputFile, overwrite = true)
                 temporaryFinal.delete()
             }
+            Log.i(TAG, "Created synchronized MP4: ${outputFile.absolutePath}")
             return outputFile
         } finally {
             temporaryAudio.delete()
@@ -71,6 +72,9 @@ class WavToAacMuxer {
     private fun readWavInfo(file: File): WavInfo {
         RandomAccessFile(file, "r").use { raf ->
             require(readAscii(raf, 4) == "RIFF") { "Invalid WAV RIFF header: ${file.name}" }
+            raf.seek(20)
+            val audioFormat = readU16(raf)
+            require(audioFormat == 1) { "Only uncompressed PCM WAV is supported" }
             raf.seek(22)
             val channels = readU16(raf)
             val sampleRate = readU32(raf).toInt()
@@ -79,6 +83,7 @@ class WavToAacMuxer {
             raf.seek(40)
             val dataBytes = readU32(raf)
             require(readAsciiAt(raf, 8, 4) == "WAVE") { "Invalid WAV container" }
+            require(dataBytes <= raf.length() - 44L) { "WAV data chunk is truncated" }
             require(bitsPerSample == 16) { "Only PCM16 WAV is supported" }
             require(channels == 1 || channels == 2) { "Unsupported WAV channel count" }
             val bytesPerFrame = channels * 2L
@@ -142,6 +147,9 @@ class WavToAacMuxer {
                                 micOffsetFrames, playbackOffsetFrames,
                                 micFile, playbackFile
                             )
+                            check(input.remaining() >= mixed.size) {
+                                "AAC encoder input buffer is smaller than one PCM chunk"
+                            }
                             input.put(mixed)
                             val ptsUs = framesToUs(inputFrames)
                             encoder.queueInputBuffer(inputIndex, 0, mixed.size, ptsUs, 0)
