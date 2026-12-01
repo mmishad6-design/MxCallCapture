@@ -6,17 +6,20 @@ Developer: **MD MISHAD**
 Application ID: `com.mishad.mxcallcapture`  
 Primary language: Kotlin
 
-## Current milestone: Screen video + separate audio tracks
+## Current milestone: Separate capture tracks + AAC MP4 muxing prototype
 
-When Android grants MediaProjection access, the prototype attempts to save:
+The prototype attempts to save these files per recording session:
 
-- `screen_video.mp4` — H.264 screen video encoded with MediaCodec and muxed into an MP4 container.
-- `microphone.wav` — microphone input.
-- `playback_allowed_by_android.wav` — eligible playback usages that the source app allows to be captured.
+- `microphone.wav` — microphone input, PCM16 mono at 48 kHz.
+- `playback_allowed_by_android.wav` — eligible playback usages Android and the source app permit, PCM16 stereo at 48 kHz.
+- `screen_video.mp4` — H.264 screen video.
+- `screen_video_with_audio.mp4` — generated after stopping: the available WAV tracks are mixed to stereo AAC and muxed with the H.264 video.
 
-**Important:** The MP4 currently contains video only. Audio remains in separate WAV files. AAC encoding, combining the audio tracks, and accurate audio/video timestamp synchronization are still pending. This is not yet a finished call recorder.
+The original WAV files and video-only MP4 are preserved. If AAC encoding or muxing fails, those separate files remain available for recovery and diagnostics.
 
-It does **not** guarantee remote-call audio. Android playback capture is limited to eligible playback usages and is subject to the source app's capture policy and manifest settings. Communication audio is not an eligible usage for this API. This project does not bypass Android or app-level restrictions.
+The mix currently duplicates mono microphone audio to stereo and combines it with stereo playback using conservative gains to reduce clipping. Audio start offsets are measured against the screen-capture start clock and leading silence is retained in the mixed track to reduce start-time drift. This is an initial synchronization implementation and still requires real-device A/V sync testing.
+
+**Remote-call audio is not guaranteed.** Android playback capture is limited to eligible playback usages and is subject to the source app's capture policy and manifest settings. Communication audio is not an eligible usage for this API. This project does not bypass Android or app-level restrictions.
 
 ## Where recordings are saved
 
@@ -26,7 +29,7 @@ The app first saves each session in its app-specific external files directory:
 
 If external app storage is unavailable, Android's internal app files directory is used instead.
 
-The app includes a **Saved recordings** library. It scans completed session folders, lists WAV and MP4 tracks, plays WAV audio inside the app, and opens MP4 video in an installed video player. Use the export icon to copy files into shared device storage:
+The **Saved recordings** library scans WAV and MP4 files, plays WAV audio inside the app, and opens MP4 video in an installed video player. Use the export icon to copy files into shared device storage:
 
 - Audio: `Music/MxCallCapture/`
 - Video: `Movies/MxCallCapture/`
@@ -39,12 +42,12 @@ Recordings remain local. This prototype does not upload them.
 
 Open the project in Android Studio with JDK 17 and Android SDK 36, allow Gradle sync, then run the `app` configuration on a physical Android 10+ device.
 
-1. Start the app and tap **Start**.
+1. Start the app and accept Android's screen-capture prompt.
 2. Grant microphone permission.
-3. Accept Android's screen-capture prompt.
-4. Speak into the microphone and play ordinary media audio.
-5. Tap **Stop**. The video encoder is finalized and WAV headers are patched.
-6. Open **Saved recordings**. Play WAV tracks in-app, open MP4 video, or export tracks to shared storage.
+3. Record a short test with ordinary media playback and microphone speech.
+4. Tap **Stop** and wait for the final MP4 mux step.
+5. Open **Saved recordings**. The final combined file is `screen_video_with_audio.mp4`; original source tracks remain listed too.
+6. Export audio to `Music/MxCallCapture` or video to `Movies/MxCallCapture`.
 
 Test ordinary media playback first. Then, with the other participant informed and consenting, test supported call scenarios on speakerphone. A silent playback track does not prove that the call can be recorded; many calling apps use restricted communication audio.
 
@@ -53,16 +56,16 @@ Test ordinary media playback first. Then, with the other participant informed an
 - [x] Kotlin + Compose starter project
 - [x] Separate microphone and permitted-playback WAV tracks
 - [x] Foreground-service type handling for Android 14+
-- [x] MediaProjection stop callback and cleanup
-- [x] In-app saved-recording library
-- [x] WAV playback and WAV/MP4 export
-- [x] H.264 screen-video encoder using MediaProjection + MediaCodec + MediaMuxer
-- [x] Secure FileProvider for opening saved MP4 files
-- [x] Safer capture-reader shutdown and WAV finalization
-- [ ] Compile and physical-device validation of video and recording library
-- [ ] AAC audio encoding and synchronized MP4 muxing
+- [x] MediaProjection screen capture with H.264 encoding
+- [x] In-app saved-recording library, WAV playback and media export
+- [x] PCM WAV parsing and stereo mixing
+- [x] AAC-LC encoding with MediaCodec
+- [x] MP4 audio/video muxing with MediaExtractor + MediaMuxer
+- [x] Per-source audio start-offset capture and normalized video PTS
+- [ ] Fresh CI build of this AAC/muxing milestone
+- [ ] Physical-device A/V sync, long-recording and codec compatibility tests
 - [ ] Audio routing diagnostics and capture-source reporting
-- [ ] WhatsApp/Messenger and Motorola Edge 60 Pro testing
+- [ ] WhatsApp/Messenger and Motorola Edge 60 Pro Android 17 testing
 
 ## Privacy
 
