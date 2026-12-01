@@ -155,7 +155,10 @@ class AudioCaptureService : Service() {
                 "playback=$playbackStarted, video=${videoEncoder != null}, " +
                 "folder=${sessionDir.absolutePath}"
         )
-        publishStatus("Recording")
+        publishStatus(
+            if (videoEncoder != null) "Recording • screen video + separate audio tracks"
+            else "Recording • audio only (screen video unavailable)"
+        )
     }
 
     private fun startMicrophone(output: File): Boolean {
