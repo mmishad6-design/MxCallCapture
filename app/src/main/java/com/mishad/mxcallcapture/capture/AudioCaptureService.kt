@@ -350,6 +350,7 @@ class AudioCaptureService : Service() {
         videoEncoder = null
 
         val sessionForMux = activeSessionDirectory
+        var muxFailed = false
         if (videoFile != null && videoFile.isFile && videoFile.length() > 1_024) {
             runCatching {
                 WavToAacMuxer().muxSession(
@@ -361,8 +362,8 @@ class AudioCaptureService : Service() {
                     outputFile = File(sessionForMux!!, "screen_video_with_audio.mp4")
                 )
             }.onFailure {
+                muxFailed = true
                 Log.e(TAG, "Could not create synchronized MP4; original tracks are preserved", it)
-                publishStatus("Video/audio merge failed; separate tracks were saved.")
             }
         }
 
@@ -393,6 +394,8 @@ class AudioCaptureService : Service() {
             val muxedFile = session?.let { File(it, "screen_video_with_audio.mp4") }
             val savedMessage = if (muxedFile?.isFile == true && muxedFile.length() > 1_024) {
                 "Saved video with mixed audio: ${muxedFile.absolutePath}"
+            } else if (muxFailed) {
+                "Saved separate tracks; MP4 audio merge failed: ${session!!.absolutePath}"
             } else {
                 "Saved separate recording tracks: ${session!!.absolutePath}"
             }
