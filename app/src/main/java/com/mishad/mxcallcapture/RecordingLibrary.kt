@@ -35,7 +35,8 @@ data class RecordingTrack(
         get() = when (file.name) {
             "microphone.wav" -> "Microphone audio (WAV)"
             "playback_allowed_by_android.wav" -> "Permitted playback audio (WAV)"
-            "screen_video.mp4" -> "Screen video (MP4)"
+            "screen_video.mp4" -> "Screen video (video only)"
+            "screen_video_with_audio.mp4" -> "Screen recording (video + mixed audio)"
             else -> file.name
         }
 }
