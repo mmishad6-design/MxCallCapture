@@ -9,6 +9,7 @@ import android.media.MediaMuxer
 import android.media.projection.MediaProjection
 import android.view.Surface
 import android.util.Log
+import android.os.SystemClock
 import java.io.File
 import kotlin.concurrent.thread
 import kotlin.math.max
@@ -41,6 +42,8 @@ class ScreenVideoEncoder(
     @Volatile private var muxerStarted = false
     @Volatile private var drainFailure: Throwable? = null
     private var videoTrackIndex = -1
+    @Volatile var startedAtElapsedRealtimeNanos: Long = 0L
+        private set
 
     fun start() {
         check(codec == null) { "Video encoder has already been started" }
@@ -87,6 +90,7 @@ class ScreenVideoEncoder(
                 null,
                 null
             ) ?: throw IllegalStateException("Android could not create the screen virtual display")
+            startedAtElapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
 
             drainThread = thread(name = "MxVideoMuxer", isDaemon = true) {
                 runCatching { drainEncoder() }
@@ -107,6 +111,7 @@ class ScreenVideoEncoder(
         val info = MediaCodec.BufferInfo()
         var outputDone = false
         var idleAfterStop = 0
+        var firstVideoPtsUs: Long? = null
 
         while (!outputDone) {
             val index = activeCodec.dequeueOutputBuffer(info, 10_000)
@@ -132,7 +137,18 @@ class ScreenVideoEncoder(
                     ) {
                         encoded.position(info.offset)
                         encoded.limit(info.offset + info.size)
-                        muxer?.writeSampleData(videoTrackIndex, encoded, info)
+                        val firstPts = firstVideoPtsUs ?: info.presentationTimeUs.also {
+                            firstVideoPtsUs = it
+                        }
+                        val normalizedInfo = MediaCodec.BufferInfo().apply {
+                            set(
+                                info.offset,
+                                info.size,
+                                (info.presentationTimeUs - firstPts).coerceAtLeast(0L),
+                                info.flags
+                            )
+                        }
+                        muxer?.writeSampleData(videoTrackIndex, encoded, normalizedInfo)
                     }
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
                         outputDone = true
