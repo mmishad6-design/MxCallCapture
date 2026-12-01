@@ -226,7 +226,7 @@ class MainActivity : ComponentActivity() {
         }
 
     private fun stopCapture() {
-        captureStatus = "Stopping audio test…"
+        captureStatus = "Stopping capture…"
         startService(Intent(this, AudioCaptureService::class.java).apply {
             action = AudioCaptureService.ACTION_STOP
         })
@@ -255,7 +255,7 @@ private fun MxCallCaptureScreen(
     val isBusy = status == "Requesting permissions…" ||
         status == "Waiting for screen-capture approval…" ||
         status == "Starting audio test…" ||
-        status == "Stopping audio test…"
+        status == "Stopping capture…"
 
     MaterialTheme {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -282,7 +282,7 @@ private fun MxCallCaptureScreen(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Column(Modifier.weight(1f)) {
-                        Text("Audio Engine • Proof of Concept", style = MaterialTheme.typography.titleMedium)
+                        Text("Screen + Audio Capture • Prototype", style = MaterialTheme.typography.titleMedium)
                         Text(status, style = MaterialTheme.typography.bodySmall)
                     }
                     Button(onClick = onStart, enabled = !isRecording && !isBusy) {
