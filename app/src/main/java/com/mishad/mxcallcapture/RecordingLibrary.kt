@@ -58,14 +58,14 @@ fun RecordingLibrary(
             }
         }
         Text(
-            "Recordings stay on this device. Export a WAV track to the Music/MxCallCapture folder to find it easily.",
+            "Recordings stay on this device. Export audio to Music/MxCallCapture or screen video to Movies/MxCallCapture.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (tracks.isEmpty()) {
             Card(colors = CardDefaults.cardColors()) {
                 Text(
-                    "No recordings yet. Start an audio test and stop it to save a session.",
+                    "No recordings yet. Start a capture and stop it to save the session.",
                     modifier = Modifier.padding(16.dp),
                     style = MaterialTheme.typography.bodyMedium
                 )
