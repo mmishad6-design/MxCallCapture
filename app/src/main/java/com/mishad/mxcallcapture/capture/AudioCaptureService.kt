@@ -67,7 +67,7 @@ class AudioCaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> stopCapture("Audio test stopped.")
+            ACTION_STOP -> stopCapture("Capture stopped.")
             ACTION_START -> {
                 try {
                     startCaptureForeground()
