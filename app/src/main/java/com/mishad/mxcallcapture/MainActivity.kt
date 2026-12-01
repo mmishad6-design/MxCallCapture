@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.Intent
 import android.media.MediaPlayer
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -24,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.mishad.mxcallcapture.capture.AudioCaptureService
 import java.io.File
 
@@ -87,7 +89,12 @@ class MainActivity : ComponentActivity() {
             ?.filter { it.isDirectory }
             ?.flatMap { session ->
                 session.listFiles()
-                    ?.filter { it.isFile && it.extension.equals("wav", true) && it.length() >= 44 }
+                    ?.filter {
+                        it.isFile && (
+                            (it.extension.equals("wav", true) && it.length() > 44) ||
+                                (it.extension.equals("mp4", true) && it.length() > 1_024)
+                            )
+                    }
                     ?.map { RecordingTrack(session.name, it, it.lastModified()) }
                     ?: emptyList()
             }
@@ -97,6 +104,25 @@ class MainActivity : ComponentActivity() {
 
     private fun playTrack(track: RecordingTrack) {
         stopPlayback()
+        if (track.file.extension.equals("mp4", true)) {
+            try {
+                val uri = FileProvider.getUriForFile(
+                    this,
+                    "$packageName.fileprovider",
+                    track.file
+                )
+                startActivity(
+                    Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "video/mp4")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                )
+                captureStatus = "Opening saved screen video"
+            } catch (error: Exception) {
+                captureStatus = "Could not open video: ${error.message ?: "no video player found"}"
+            }
+            return
+        }
         try {
             val newPlayer = MediaPlayer()
             newPlayer.setDataSource(track.file.absolutePath)
@@ -129,17 +155,23 @@ class MainActivity : ComponentActivity() {
 
     private fun exportTrack(track: RecordingTrack) {
         var destination: android.net.Uri? = null
+        val isVideo = track.file.extension.equals("mp4", true)
+        val collection = if (isVideo) {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        } else {
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        }
+        val relativePath = if (isVideo) "Movies/MxCallCapture" else "Music/MxCallCapture"
+        val mimeType = if (isVideo) "video/mp4" else "audio/wav"
         try {
             val values = ContentValues().apply {
-                put(MediaStore.Audio.Media.DISPLAY_NAME, "MxCallCapture_${track.sessionName}_${track.file.name}")
-                put(MediaStore.Audio.Media.MIME_TYPE, "audio/wav")
-                put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/MxCallCapture")
-                if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Audio.Media.IS_PENDING, 1)
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "MxCallCapture_${track.sessionName}_${track.file.name}")
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
-            destination = contentResolver.insert(
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                values
-            ) ?: throw IllegalStateException("Android could not create the export file")
+            destination = contentResolver.insert(collection, values)
+                ?: throw IllegalStateException("Android could not create the export file")
 
             contentResolver.openOutputStream(destination!!)?.use { output ->
                 track.file.inputStream().use { input -> input.copyTo(output) }
@@ -148,12 +180,12 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT >= 29) {
                 contentResolver.update(
                     destination!!,
-                    ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) },
+                    ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
                     null,
                     null
                 )
             }
-            captureStatus = "Exported to Music/MxCallCapture"
+            captureStatus = "Exported to $relativePath"
         } catch (error: Exception) {
             destination?.let { runCatching { contentResolver.delete(it, null, null) } }
             captureStatus = "Export failed: ${error.message ?: "unknown error"}"
