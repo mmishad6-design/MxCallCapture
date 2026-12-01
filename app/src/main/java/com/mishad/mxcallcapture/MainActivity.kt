@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             captureStatus = intent?.getStringExtra(AudioCaptureService.EXTRA_STATUS)
                 ?: captureStatus
-            if (captureStatus.startsWith("Saved:") ||
+            if (captureStatus.startsWith("Saved") ||
                 captureStatus.contains("stopped", ignoreCase = true) ||
                 captureStatus.contains("ended", ignoreCase = true)
             ) scanRecordings()
