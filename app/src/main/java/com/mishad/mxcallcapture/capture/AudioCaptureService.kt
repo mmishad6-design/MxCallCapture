@@ -206,9 +206,12 @@ class AudioCaptureService : Service() {
             micThread = thread(name = "MxMicCapture") {
                 val buffer = ByteArray(minBuffer)
                 while (running.get()) {
-                    val count = activeRecord.read(
-                        buffer, 0, buffer.size, AudioRecord.READ_BLOCKING
-                    )
+                    val count = try {
+                        activeRecord.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Microphone AudioRecord read failed", error)
+                        break
+                    }
                     if (count > 0) {
                         try {
                             activeWriter.write(buffer, count)
@@ -280,9 +283,12 @@ class AudioCaptureService : Service() {
             playbackThread = thread(name = "MxPlaybackCapture") {
                 val buffer = ByteArray(minBuffer)
                 while (running.get()) {
-                    val count = activeRecord.read(
-                        buffer, 0, buffer.size, AudioRecord.READ_BLOCKING
-                    )
+                    val count = try {
+                        activeRecord.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Playback AudioRecord read failed", error)
+                        break
+                    }
                     if (count > 0) {
                         try {
                             activeWriter.write(buffer, count)
