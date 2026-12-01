@@ -53,6 +53,7 @@ class AudioCaptureService : Service() {
     private var micWriter: PcmWavWriter? = null
     private var playbackWriter: PcmWavWriter? = null
     private var activeSessionDirectory: File? = null
+    private var videoEncoder: ScreenVideoEncoder? = null
     private var isStopping = false
 
     override fun onCreate() {
@@ -128,20 +129,31 @@ class AudioCaptureService : Service() {
         }
         activeSessionDirectory = sessionDir
 
+        videoEncoder = runCatching {
+            ScreenVideoEncoder(
+                this,
+                mediaProjection,
+                File(sessionDir, "screen_video.mp4")
+            ).also { it.start() }
+        }.onFailure {
+            Log.w(TAG, "Screen video capture is unavailable; continuing with audio tracks", it)
+        }.getOrNull()
+
         running.set(true)
         val microphoneStarted = startMicrophone(File(sessionDir, "microphone.wav"))
         val playbackStarted = startPlaybackCapture(
             File(sessionDir, "playback_allowed_by_android.wav")
         )
 
-        if (!microphoneStarted && !playbackStarted) {
-            throw IllegalStateException("Neither microphone nor playback capture could start")
+        if (!microphoneStarted && !playbackStarted && videoEncoder == null) {
+            throw IllegalStateException("No audio or video capture source could be started")
         }
 
         Log.i(
             TAG,
-            "Audio test started. microphone=$microphoneStarted, " +
-                "playback=$playbackStarted, folder=${sessionDir.absolutePath}"
+            "Capture started. microphone=$microphoneStarted, " +
+                "playback=$playbackStarted, video=${videoEncoder != null}, " +
+                "folder=${sessionDir.absolutePath}"
         )
         publishStatus("Recording")
     }
@@ -306,6 +318,10 @@ class AudioCaptureService : Service() {
         runCatching { micWriter?.close() }
         runCatching { playbackWriter?.close() }
 
+        runCatching { videoEncoder?.stop() }
+            .onFailure { Log.e(TAG, "Could not finalize screen video", it) }
+        videoEncoder = null
+
         val activeProjection = projection
         projectionCallback?.let { callback ->
             runCatching { activeProjection?.unregisterCallback(callback) }
@@ -323,7 +339,12 @@ class AudioCaptureService : Service() {
 
         val session = activeSessionDirectory
         val hasSavedTracks = session?.listFiles()
-            ?.any { it.isFile && it.extension.equals("wav", true) && it.length() >= 44 } == true
+            ?.any {
+                it.isFile && (
+                    (it.extension.equals("wav", true) && it.length() > 44) ||
+                        (it.extension.equals("mp4", true) && it.length() > 1_024)
+                    )
+            } == true
         if (hasSavedTracks) {
             publishStatus("Saved: ${session!!.absolutePath}")
         } else if (status != null) {
