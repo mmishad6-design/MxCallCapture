@@ -301,7 +301,7 @@ private fun MxCallCaptureScreen(
                 Column(Modifier.weight(1f).fillMaxWidth()) {
                     RecordingLibrary(
                         tracks = tracks,
-                        status = "Local storage • Exported files: Music/MxCallCapture",
+                        status = "Audio: Music/MxCallCapture • Video: Movies/MxCallCapture",
                         playingPath = playingPath,
                         onRefresh = onRefresh,
                         onPlay = onPlay,
