@@ -36,6 +36,22 @@ jobs:
       - name: Assemble debug APK
         run: gradle --no-daemon assembleDebug
 
+      - name: Verify APK signature, alignment and package metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          test -s "$APK"
+          echo "=== APK file ==="
+          ls -lh "$APK"
+          echo "=== APK signature ==="
+          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          echo "=== ZIP alignment ==="
+          "$BT/zipalign" -c -v 4 "$APK"
+          echo "=== Package metadata ==="
+          "$BT/aapt" dump badging "$APK" | head -n 8
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
